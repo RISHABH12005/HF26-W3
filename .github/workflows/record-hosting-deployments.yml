@@ -1,0 +1,38 @@
+name: Record confirmed hosting deployments
+on:
+  push:
+    branches: [deployment-record]
+    paths: ['.github/workflows/record-hosting-deployments.yml']
+permissions:
+  deployments: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Register or confirm deployment records
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          record() {
+            local sha="$1" environment="$2" url="$3" dashboard="$4" production="$5" id status
+            id=$(gh api --method GET "$api" -f sha="$sha" --jq ".[] | select((.environment | ascii_downcase) == \"${environment,,}\") | .id" | sed -n '1p')
+            if [[ -n "$id" ]]; then
+              status=$(gh api "$api/$id/statuses" --jq '.[0].state // empty')
+              if [[ "$status" == success ]]; then
+                printf '%s already registered as successful (%s)\n' "$environment" "$id"
+                return
+              fi
+            else
+              id=$(jq -n --arg ref "$sha" --arg env "$environment" --argjson production "$production" '{
+                ref: $ref, environment: $env, production_environment: $production,
+                auto_merge: false, required_contexts: [], description: "Confirmed hosting deployment"
+              }' | gh api --method POST "$api" --input - --jq .id)
+            fi
+            jq -n --arg url "$url" --arg dashboard "$dashboard" '{
+              state: "success", environment_url: $url, log_url: $dashboard, auto_inactive: false
+            }' | gh api --method POST "$api/$id/statuses" --input - --jq '{environment, environment_url, state}'
+          }
+          record 1f02a1812eb3ce6045b775df3dd6dac5407b9ce9 Production https://slow-steady.onrender.com https://dashboard.render.com/web/srv-dbf3sgl9fdbs738ntv00/deploys/dep-dblnp46c6qcc738kme50 true
