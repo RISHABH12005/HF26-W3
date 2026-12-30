@@ -1,10 +1,14 @@
-fastapi>=0.115.0
+fastapi>=0.141.1,<1
 uvicorn[standard]>=0.30.0
 python-docx>=1.1.2
 python-multipart>=0.0.9
 python-pptx>=1.0.2
-httpx>=0.27.0
+httpx2>=2.18.4,<3
 pytest>=8.0.0
 
 pypdfium2>=4.30,<6
 reportlab>=4.2,<5
+# Keep older Pillow vulnerabilities out of resolved installs. GHSA-rr9w-vmjp-9cg9
+# remains unfixed upstream; this studio rasterizes generated pages and does not
+# evaluate ImageMath or accept untrusted image uploads.
+Pillow>=13.0,<14
