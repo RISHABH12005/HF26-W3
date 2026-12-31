@@ -109,7 +109,9 @@ def home():
                 cards.append(f'<button class="profile-card" type="button" data-profile="{key}">'
                              f'<span class="file-icon" aria-hidden="true">{fmt}</span>'
                              f'<span class="card-copy"><strong>{escape(p.label)}</strong>'
-                             f'<small>{escape(p.description)}</small></span><span class="arrow" aria-hidden="true">→</span></button>')
+                             f'<small>{escape(p.description)}</small></span>'
+                             '<span class="draft-badge" hidden>Draft</span>'
+                             '<span class="arrow" aria-hidden="true">›</span></button>')
         page = page.replace("<!-- " + group + "-cards -->", "\n".join(cards))
     return HTMLResponse(page)
 

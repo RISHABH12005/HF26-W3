@@ -4,7 +4,7 @@ const metadata = ["project_title","student_name","enrollment","organization","gu
 const inputs = Object.fromEntries(metadata.map(key => [key, document.querySelector('[name="'+key+'"]')]));
 const drafts = new Map();
 let profiles = {}, year = "", type = "", draft = null, section = "cover", contentPages = [], rendered = null;
-let pageIndex = 0, revision = 0, previewSeq = 0, previewTimer = 0, previewAbort = null, ready = false, busy = false;
+let pageIndex = 0, previewAnchor = {id:"cover",field:null}, revision = 0, previewSeq = 0, previewTimer = 0, previewAbort = null, ready = false, busy = false;
 const opts = () => [{id:"cover",title:"Document details"}].concat(profiles[type].sections.filter(item=>item.editable));
 function message(text, error=false) {
   $("action-status").textContent=text;
@@ -49,26 +49,48 @@ function setSection(id, selectPreview=true) {
     $("text-count").textContent=$("section-text").value.length.toLocaleString()+" / 25,000 characters";
   }
   const i=opts().findIndex(s=>s.id===id);
+  $("section-position").textContent=(i+1)+" / "+opts().length;
   $("prev-section").disabled=i===0;
   $("next-section").disabled=i===opts().length-1;
   if(selectPreview&&!rendered){
+    previewAnchor={id,field:id};
     const target=contentPages.findIndex(p=>p.id===id||p.field===id);
     if(target>=0){pageIndex=target;drawPreview();}
   }
 }
 function refreshProgress() {
-  const total=opts().length;
-  const cover=Boolean(draft.project_title.trim()&&draft.student_name.trim());
-  const completed=opts().slice(1).filter(s=>(draft.sections[s.id]||"").trim()).length+Number(cover);
+  const sections=opts(), total=sections.length;
+  const completedSections=sections.map(s=>s.id==="cover"
+    ?Boolean(draft.project_title.trim()&&draft.student_name.trim())
+    :Boolean((draft.sections[s.id]||"").trim()));
+  const completed=completedSections.filter(Boolean).length;
   $("progress").textContent=completed+" / "+total+" filled";
+  $("completion-bar").max=total;
+  $("completion-bar").value=completed;
+  for(let i=0;i<total;i++){
+    const option=$("section-select").options[i];
+    if(option)option.textContent=String(i+1).padStart(2,"0")+" · "+sections[i].title+(completedSections[i]?" ✓":"");
+  }
+}
+function refreshDraftBadges() {
+  document.querySelectorAll("[data-profile]").forEach(button=>{
+    const saved=drafts.get(button.dataset.profile), baseline=createDraft();
+    const changed=Boolean(saved&&(metadata.some(k=>saved[k]!==baseline[k])||Object.values(saved.sections).some(v=>v.trim())));
+    button.querySelector(".draft-badge").hidden=!changed;
+  });
 }
 function change() {
-  revision++;
+  revision++;previewSeq++;
   const hadRendered=Boolean(rendered);
   rendered=null;
-  if(hadRendered)drawPreview();
+  // An edit follows the active section, even if a previous asynchronous
+  // preview request was still pending or the PDF was on a different page.
+  previewAnchor={id:section,field:section};
+  const target=contentPages.findIndex(p=>p.id===section||p.field===section);
+  if(target>=0)pageIndex=target;
+  if(hadRendered||target>=0)drawPreview();
   $("download-pdf").hidden=true;
-  $("render-pdf").textContent=busy?"Rendering…":"Render PDF";
+  $("render-label").textContent=busy?"Rendering…":"Render PDF";
   $("preview-note").textContent="Updating content preview…";
   message("");
   refreshProgress();
@@ -85,8 +107,10 @@ function showIssues(issues) {
 function drawPreview() {
   const pages=rendered?rendered.pages:contentPages;
   const area=$("preview-area");
+  $("preview-mode").textContent=rendered?"Rendered PDF":profiles[type].kind==="report"?"Content draft · A4":"Content draft · 16:9";
+  $("preview-mode").classList.toggle("rendered",Boolean(rendered));
   area.replaceChildren();
-  if(!pages.length){const p=document.createElement("p");p.className="muted";p.textContent="Preparing preview…";area.append(p);return;}
+  if(!pages.length){$("prev-page").disabled=true;$("next-page").disabled=true;$("page-counter").textContent="Preparing preview…";const p=document.createElement("p");p.className="muted";p.textContent="Preparing preview…";area.append(p);return;}
   pageIndex=Math.max(0,Math.min(pages.length-1,pageIndex));
   const item=pages[pageIndex];
   $("prev-page").disabled=pageIndex===0;
@@ -106,7 +130,7 @@ function drawPreview() {
 }
 async function refreshPreview() {
   if(!type)return;
-  const seq=++previewSeq, active=type, previousId=contentPages[pageIndex]?.id;
+  const seq=++previewSeq, active=type;
   if(previewAbort)previewAbort.abort();
   previewAbort=new AbortController();
   try{
@@ -116,7 +140,11 @@ async function refreshPreview() {
     contentPages=result.pages;
     showIssues(result.issues);
     if(!rendered){
-      const next=contentPages.findIndex(p=>p.id===(previousId||section)||p.field===(previousId||section));
+      // Read the latest navigation intent at response time, not at request
+      // start. A fast section change must not jump back to the older page.
+      let next=contentPages.findIndex(p=>p.id===previewAnchor.id);
+      if(next<0&&previewAnchor.field)next=contentPages.findIndex(p=>p.field===previewAnchor.field);
+      if(next<0)next=contentPages.findIndex(p=>p.id===section||p.field===section);
       if(next>=0)pageIndex=next;
       drawPreview();
       $("preview-note").textContent="Content preview · render to review actual PDF pages.";
@@ -136,17 +164,19 @@ function openProfile(key) {
   type=key;
   if(!drafts.has(key))drafts.set(key,createDraft());
   draft=drafts.get(key);
-  rendered=null;contentPages=[];pageIndex=0;
+  rendered=null;contentPages=[];pageIndex=0;previewAnchor={id:"cover",field:null};
   $("dashboard").hidden=true;$("workspace").hidden=false;
   $("profile-title").textContent=p.label;
   $("profile-source").textContent=p.source;
+  $("workspace-format").textContent=p.kind==="report"?"DOCX":"PPTX";
+  $("workspace-format").classList.toggle("presentation",p.kind==="presentation");
   $("org-field").hidden=!p.organization;
   metadata.forEach(k=>inputs[k].value=draft[k]);
   $("section-select").replaceChildren();
   for(const item of opts()){
     const option=document.createElement("option");option.value=item.id;option.textContent=item.title;$("section-select").append(option);
   }
-  $("download-editable").textContent=p.kind==="report"?"Download DOCX":"Download PPTX";
+  $("editable-label").textContent=p.kind==="report"?"Download DOCX":"Download PPTX";
   $("download-pdf").hidden=true;
   $("preview-note").textContent="Content preview · render to review actual PDF pages.";
   setSection("cover",false);switchMobile("edit");refreshProgress();message("");
@@ -155,6 +185,7 @@ function openProfile(key) {
 function dashboard() {
   revision++;previewSeq++;
   clearTimeout(previewTimer);if(previewAbort)previewAbort.abort();
+  refreshDraftBadges();
   type="";rendered=null;
   $("workspace").hidden=true;$("dashboard").hidden=false;window.scrollTo({top:0});
 }
@@ -189,12 +220,18 @@ $("section-text").addEventListener("input",()=>{
   $("text-count").textContent=$("section-text").value.length.toLocaleString()+" / 25,000 characters";
   change();
 });
-$("prev-page").addEventListener("click",()=>{pageIndex--;drawPreview();});
-$("next-page").addEventListener("click",()=>{pageIndex++;drawPreview();});
+function movePage(delta){
+  pageIndex+=delta;drawPreview();
+  const current=contentPages[pageIndex];
+  if(!rendered&&current)previewAnchor={id:current.id,field:current.field};
+}
+$("prev-page").addEventListener("click",()=>movePage(-1));
+$("next-page").addEventListener("click",()=>movePage(1));
 $("render-pdf").addEventListener("click",async()=>{
   if(busy||!checkRequired())return;
   const rev=revision, active=type;
-  busy=true;$("render-pdf").disabled=true;$("render-pdf").textContent="Rendering…";
+  switchMobile("preview");
+  busy=true;$("render-pdf").disabled=true;$("render-label").textContent="Rendering…";
   $("preview-area").setAttribute("aria-busy","true");
   $("preview-note").textContent="Rendering actual PDF pages. This may take a moment.";
   try{
@@ -205,7 +242,7 @@ $("render-pdf").addEventListener("click",async()=>{
   }catch(error){
     if(type===active&&revision===rev)$("preview-note").textContent="PDF not generated: "+error.message;
   }finally{
-    busy=false;$("render-pdf").disabled=false;$("render-pdf").textContent="Render PDF";
+    busy=false;$("render-pdf").disabled=false;$("render-label").textContent="Render PDF";
     $("preview-area").setAttribute("aria-busy","false");
   }
 });
